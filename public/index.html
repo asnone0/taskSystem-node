@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>私聊聊天室</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #f4f4f4;
+            margin: 0;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            background: #fff;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+        }
+
+        h1 {
+            text-align: center;
+            color: #333;
+        }
+
+        .login-section,
+        .chat-section {
+            display: none;
+        }
+
+        .active {
+            display: block;
+        }
+
+        input,
+        button,
+        select {
+            width: 100%;
+            padding: 10px;
+            margin: 10px 0;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            box-sizing: border-box;
+        }
+
+        button {
+            background-color: #007bff;
+            color: white;
+            cursor: pointer;
+        }
+
+        button:hover {
+            background-color: #0056b3;
+        }
+
+        .user-list {
+            max-height: 200px;
+            overflow-y: auto;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            margin: 10px 0;
+        }
+
+        .user-item {
+            padding: 10px;
+            cursor: pointer;
+            border-bottom: 1px solid #eee;
+        }
+
+        .user-item:hover {
+            background-color: #f0f0f0;
+        }
+
+        .user-item.selected {
+            background-color: #007bff;
+            color: white;
+        }
+
+        .user-item .status {
+            font-size: 12px;
+            color: #666;
+        }
+
+        .user-item.selected .status {
+            color: #ddd;
+        }
+
+        #messages {
+            height: 300px;
+            overflow-y: auto;
+            border: 1px solid #ccc;
+            padding: 10px;
+            margin-top: 10px;
+            border-radius: 4px;
+            background-color: #fafafa;
+        }
+
+        .message {
+            margin: 10px 0;
+            padding: 8px;
+            border-radius: 4px;
+        }
+
+        .sent {
+            background-color: #d1ecf1;
+            text-align: right;
+        }
+
+        .received {
+            background-color: #f8d7da;
+        }
+
+        .system-message {
+            background-color: #fff3cd;
+            text-align: center;
+            color: #856404;
+        }
+
+        .chat-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px;
+            background-color: #f8f9fa;
+            border-radius: 4px;
+            margin-bottom: 10px;
+        }
+
+        .online-status {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            margin-right: 5px;
+        }
+
+        .online {
+            background-color: #28a745;
+        }
+
+        .offline {
+            background-color: #dc3545;
+        }
+
+        .message-time {
+            font-size: 11px;
+            color: #999;
+            margin-top: 4px;
+        }
+
+        .sent .message-time {
+            text-align: right;
+        }
+
+        .unread-badge {
+            background-color: #dc3545;
+            color: white;
+            font-size: 11px;
+            padding: 2px 6px;
+            border-radius: 10px;
+            margin-left: 5px;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <h1>私聊聊天室</h1>
+
+        <!-- 登录部分 -->
+        <div id="loginSection" class="login-section active">
+            <input type="text" id="userIdInput" placeholder="请输入你的用户 ID" />
+            <button onclick="login()">登录</button>
+        </div>
+
+        <!-- 聊天部分 -->
+        <div id="chatSection" class="chat-section">
+            <div class="chat-header">
+                <span>当前用户：<strong id="currentUserId"></strong></span>
+                <span id="connectionStatus">
+                    <span class="online-status offline"></span>
+                    <span id="statusText">未连接</span>
+                </span>
+            </div>
+
+            <!-- 用户列表 -->
+            <div>
+                <h3>选择聊天对象</h3>
+                <div id="userList" class="user-list"></div>
+            </div>
+
+            <!-- 聊天窗口 -->
+            <div id="chatWindow" style="display: none;">
+                <h3>与 <span id="targetUserName"></span> 聊天</h3>
+                <div id="messages"></div>
+                <input type="text" id="messageInput" placeholder="输入消息..." />
+                <button onclick="sendMessage()">发送消息</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 引入 Socket.IO 客户端库 -->
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <script>
+        let socket = null;
+        let currentUserId = null;
+        let selectedTargetUserId = null;
+        let unreadMessages = new Map(); // 存储未读消息数 { userId: count }
+
+        // 固定可聊天的用户列表
+        const fixedUserList = [
+            { uid: "20260302112024494", nickName: "用户 494" },
+            { uid: "20260302112024495", nickName: "用户 495" }
+        ];
+
+        /**
+         * 用户登录并连接 WebSocket
+         */
+        async function login() {
+            const uid = document.getElementById("userIdInput").value.trim();
+            if (!uid) {
+                alert("请输入用户 ID");
+                return;
+            }
+
+            try {
+                // 调用后端接口获取 WebSocket 连接信息
+                const response = await fetch("http://127.0.0.1:8089/api/chat/connect", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ uid }),
+                });
+
+                const data = await response.json();
+                currentUserId = uid;
+
+                // 建立 WebSocket 连接
+                socket = io("http://127.0.0.1:8089", {
+                    auth: { token: data.data.token },
+                });
+
+                // 监听连接成功事件
+                socket.on("connect", async () => {
+                    console.log("WebSocket 连接成功");
+                    updateConnectionStatus(true);
+
+                    // 切换到聊天界面
+                    document.getElementById("loginSection").classList.remove("active");
+                    document.getElementById("chatSection").classList.add("active");
+                    document.getElementById("currentUserId").textContent = currentUserId;
+
+                    // 渲染固定用户列表
+                    renderUserList();
+                });
+
+                // 监听私聊消息
+                socket.on("receivePrivateMessage", (data) => {
+                    const fromUserId = data.fromUserId;
+
+                    // 更新未读消息计数
+                    if (fromUserId !== selectedTargetUserId) {
+                        const count = unreadMessages.get(fromUserId) || 0;
+                        unreadMessages.set(fromUserId, count + 1);
+                        renderUserList(); // 重新渲染用户列表显示未读数
+                        addSystemMessage(`收到来自 ${data.nickName || fromUserId} 的新消息`);
+                    }
+
+                    // 如果当前正在和发送者聊天，直接显示消息
+                    if (fromUserId === selectedTargetUserId) {
+                        addMessage(
+                            data.nickName || fromUserId,
+                            data.message,
+                            "received",
+                            data.timestamp
+                        );
+                    }
+                });
+
+                // 监听错误事件（忽略"目标用户不在线"的错误）
+                socket.on("error", (data) => {
+                    // 不显示"目标用户不在线"的错误，因为支持离线消息
+                    if (data.msg !== "目标用户不在线") {
+                        console.error("Socket 错误：", data.msg);
+                    }
+                });
+
+                // 监听断开连接事件
+                socket.on("disconnect", () => {
+                    updateConnectionStatus(false);
+                    addSystemMessage("连接已断开，请刷新页面重新连接");
+                });
+            } catch (err) {
+                console.error("登录失败：", err);
+                alert("登录失败，请稍后重试");
+            }
+        }
+
+        /**
+         * 渲染固定用户列表
+         */
+        function renderUserList() {
+            const userListContainer = document.getElementById("userList");
+            userListContainer.innerHTML = "";
+
+            fixedUserList.forEach((user) => {
+                if (user.uid === currentUserId) return; // 跳过自己
+
+                const userItem = document.createElement("div");
+                userItem.className = `user-item ${selectedTargetUserId === user.uid ? "selected" : ""}`;
+                userItem.onclick = () => selectUser(user.uid, user.nickName);
+
+                // 显示未读消息数
+                const unreadCount = unreadMessages.get(user.uid) || 0;
+                const unreadBadge = unreadCount > 0 ? `<span class="unread-badge">${unreadCount}</span>` : "";
+
+                userItem.innerHTML = `
+                    <div>
+                        <span class="online-status offline"></span>
+                        <strong>${user.nickName} (${user.uid})</strong>
+                        ${unreadBadge}
+                    </div>
+                    <div class="status">支持离线消息</div>
+                `;
+
+                userListContainer.appendChild(userItem);
+            });
+        }
+
+        /**
+         * 选择聊天用户
+         */
+        async function selectUser(userId, userName) {
+            selectedTargetUserId = userId;
+            document.getElementById("targetUserName").textContent = userName || userId;
+            document.getElementById("chatWindow").style.display = "block";
+
+            // 清除该用户的未读消息计数
+            unreadMessages.set(userId, 0);
+
+            // 重新渲染用户列表，高亮选中项
+            renderUserList();
+
+            // 加载聊天记录
+            await loadChatHistory(userId);
+        }
+
+        /**
+         * 发送私聊消息
+         */
+        function sendMessage() {
+            if (!selectedTargetUserId) {
+                alert("请先选择聊天对象");
+                return;
+            }
+
+            const message = document.getElementById("messageInput").value.trim();
+            if (!message) {
+                alert("请输入消息内容");
+                return;
+            }
+
+            // 发送消息到服务端（支持离线消息）
+            socket.emit("privateMessage", {
+                toUserId: selectedTargetUserId,
+                message,
+            });
+
+            // 显示自己发送的消息
+            addMessage("我", message, "sent", new Date().toLocaleString("zh-CN"));
+
+            // 清空输入框
+            document.getElementById("messageInput").value = "";
+
+            // 显示发送成功提示
+            addSystemMessage("消息已发送（对方上线后可见）");
+        }
+
+        /**
+         * 添加消息到聊天窗口
+         */
+        function addMessage(sender, message, type, timestamp) {
+            const messagesContainer = document.getElementById("messages");
+            const messageElement = document.createElement("div");
+            messageElement.className = `message ${type}`;
+
+            const timeStr = timestamp || new Date().toLocaleString("zh-CN");
+            messageElement.innerHTML = `
+                <strong>${sender}:</strong> ${message}
+                <div class="message-time">${timeStr}</div>
+            `;
+
+            messagesContainer.appendChild(messageElement);
+            messagesContainer.scrollTop = messagesContainer.scrollHeight;
+        }
+
+        /**
+         * 添加系统消息
+         */
+        function addSystemMessage(message) {
+            const messagesContainer = document.getElementById("messages");
+            const messageElement = document.createElement("div");
+            messageElement.className = `message system-message`;
+            messageElement.textContent = message;
+            messagesContainer.appendChild(messageElement);
+            messagesContainer.scrollTop = messagesContainer.scrollHeight;
+        }
+
+        /**
+         * 加载历史聊天记录
+         */
+        async function loadChatHistory(toUserId) {
+            try {
+                const response = await fetch(
+                    `http://127.0.0.1:8089/api/chat/getChatHistory?uid=${currentUserId}&toUid=${toUserId}`
+                );
+                const data = await response.json();
+
+                // 清空当前聊天窗口
+                document.getElementById("messages").innerHTML = "";
+
+                if (data.data.list && data.data.list.length > 0) {
+                    // 渲染历史记录
+                    data.data.list.forEach((record) => {
+                        const sender = record.uid === currentUserId ? "我" : (record.nickName || record.uid);
+                        const type = record.uid === currentUserId ? "sent" : "received";
+                        addMessage(sender, record.message, type, record.timestamp);
+                    });
+                } else {
+                    addSystemMessage("暂无聊天记录");
+                }
+            } catch (err) {
+                console.error("加载历史记录失败：", err);
+                addSystemMessage("加载历史记录失败");
+            }
+        }
+
+        /**
+         * 更新连接状态显示
+         */
+        function updateConnectionStatus(isConnected) {
+            const statusDot = document.querySelector("#connectionStatus .online-status");
+            const statusText = document.getElementById("statusText");
+
+            if (isConnected) {
+                statusDot.className = "online-status online";
+                statusText.textContent = "已连接";
+            } else {
+                statusDot.className = "online-status offline";
+                statusText.textContent = "未连接";
+            }
+        }
+
+        // 支持按 Enter 键发送消息
+        document.addEventListener("DOMContentLoaded", () => {
+            document.getElementById("messageInput")?.addEventListener("keypress", (e) => {
+                if (e.key === "Enter") {
+                    sendMessage();
+                }
+            });
+        });
+    </script>
+</body>
+
+</html>

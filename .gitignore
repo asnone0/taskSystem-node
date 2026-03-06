@@ -1,0 +1,19 @@
+# 1. 忽略 node_modules 文件夹 (解决大文件问题)
+node_modules/
+
+# 2. 忽略 .env 文件 (解决密钥泄露问题，通常密钥存在这里)
+.env
+.env.local
+.env.*.local
+
+# 3. 忽略常见的系统垃圾文件
+.DS_Store
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# 4. 忽略编译产生的临时文件
+dist/
+build/
+node_modules
